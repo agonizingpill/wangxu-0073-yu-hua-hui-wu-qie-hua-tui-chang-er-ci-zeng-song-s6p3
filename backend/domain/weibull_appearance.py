@@ -8,7 +8,9 @@ from scipy.optimize import minimize
 from core.errors import DomainError
 
 
-def remaining(rows, assessed_hours, display_hours):
+def fit_curve(rows):
+    """Fit the two-parameter Weibull with failures in the density and censored
+    observations in the survival term. Returns shape, scale and audit metadata."""
     time = np.array([r["duration_hours"] for r in rows])
     failures = np.array([r["lost_display"] for r in rows])
     censored = len(rows)-int(failures.sum())
@@ -26,7 +28,17 @@ def remaining(rows, assessed_hours, display_hours):
     if not result.success:
         raise DomainError(409, "Appearance observations do not support a stable lifetime fit")
     shape, scale = map(float, np.exp(result.x))
-    difference = (display_hours/scale)**shape - (assessed_hours/scale)**shape
-    chance = math.exp(-difference)
     digest = sha256(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return shape, scale, censored, len(rows), digest
+
+
+def conditional_probability(shape, scale, assessed_hours, display_hours):
+    """P(T > display_hours | T > assessed_hours) for the fitted Weibull."""
+    difference = (display_hours/scale)**shape - (assessed_hours/scale)**shape
+    return math.exp(-difference)
+
+
+def remaining(rows, assessed_hours, display_hours):
+    shape, scale, censored, trial_count, digest = fit_curve(rows)
+    chance = conditional_probability(shape, scale, assessed_hours, display_hours)
     return shape, scale, chance, censored, digest
